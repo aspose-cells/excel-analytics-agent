@@ -8,6 +8,7 @@ from aspose.pydrawing import Color
 from app.excel.formatter import Formatter
 from app.excel.renderer import ChartRenderer
 from app.excel.comment_writer import CommentWriter
+from app.excel.dates import find_date_columns, parse_datetime_column
 
 from app.llm.explanation_generator import NarrativeGenerator
 from typing import Any, Dict, List
@@ -107,6 +108,144 @@ def _write_data_quality_sheet(wb, profile: dict) -> None:
     logger.info("Data Quality sheet written")
 
 
+def _write_row_cluster_labels(ws, result: dict) -> None:
+    """Write row cluster labels next to the source data.
+
+    Args:
+        ws: Target worksheet.
+        result: Output of ``RowClusteringAnalysis.cluster_rows``.
+    """
+    row_indices = result.get("row_indices") or []
+    labels = result.get("labels") or []
+
+    if not row_indices or len(row_indices) != len(labels):
+        return
+
+    header_row = ws.cells.min_data_row
+    target_column = None
+    for column in range(
+        ws.cells.min_data_column, ws.cells.max_data_column + 1
+    ):
+        value = ws.cells.get(header_row, column).value
+        if value and str(value) == "Row_Cluster":
+            target_column = column
+            break
+
+    if target_column is None:
+        target_column = ws.cells.max_data_column + 1
+        ws.cells.get(header_row, target_column).put_value("Row_Cluster")
+
+    for row_index, label in zip(row_indices, labels):
+        ws.cells.get(
+            header_row + 1 + int(row_index), target_column
+        ).put_value(int(label))
+
+    logger.info(f"Row cluster labels written for {len(labels)} row(s)")
+
+
+def _write_groupby_sheet(wb, result: dict) -> None:
+    """Write a grouped aggregation report to a dedicated worksheet.
+
+    Args:
+        wb: The target workbook.
+        result: Output of ``GroupByAnalysis.aggregate``.
+    """
+    existing = wb.worksheets.get("Group By")
+    if existing:
+        wb.worksheets.remove(existing)
+
+    ws = wb.worksheets.add("Group By")
+    ws.cells.get(0, 0).put_value("Group By Report")
+
+    metrics = [str(metric) for metric in result.get("metrics", [])]
+    summary = [
+        ("group_by", ", ".join(result.get("group_by", []))),
+        ("metrics", ", ".join(metrics)),
+        ("aggregation", result.get("agg", "")),
+        ("rows_used", result.get("rows_used", 0)),
+        ("groups", len(result.get("groups", []))),
+        ("truncated", result.get("truncated", False)),
+    ]
+    row = 2
+    for key, value in summary:
+        ws.cells.get(row, 0).put_value(key)
+        ws.cells.get(row, 1).put_value(_cell_value(value))
+        row += 1
+
+    row += 1
+    headers = ["group", "count"] + metrics
+    for column, header in enumerate(headers):
+        ws.cells.get(row, column).put_value(header)
+
+    row += 1
+    for record in result.get("groups", []):
+        ws.cells.get(row, 0).put_value(str(record.get("group", "")))
+        ws.cells.get(row, 1).put_value(int(record.get("count", 0)))
+        for offset, metric in enumerate(metrics, start=2):
+            value = record.get(metric)
+            ws.cells.get(row, offset).put_value(
+                "" if value is None else _cell_value(value)
+            )
+        row += 1
+
+    logger.info("Group By sheet written")
+
+
+def _write_row_cluster_sheet(wb, result: dict) -> None:
+    """Write a row clustering report to a dedicated worksheet.
+
+    Args:
+        wb: The target workbook.
+        result: Output of ``RowClusteringAnalysis.cluster_rows``.
+    """
+    existing = wb.worksheets.get("Row Clusters")
+    if existing:
+        wb.worksheets.remove(existing)
+
+    ws = wb.worksheets.add("Row Clusters")
+    ws.cells.get(0, 0).put_value("Row Clustering Report")
+
+    silhouette = result.get("silhouette")
+    features = [str(feature) for feature in result.get("features", [])]
+    summary = [
+        ("clusters", result.get("k", 0)),
+        ("features", ", ".join(features)),
+        ("rows_used", result.get("rows_used", 0)),
+        ("inertia", result.get("inertia", 0.0)),
+        ("silhouette", "" if silhouette is None else silhouette),
+    ]
+    row = 2
+    for key, value in summary:
+        ws.cells.get(row, 0).put_value(key)
+        ws.cells.get(row, 1).put_value(_cell_value(value))
+        row += 1
+
+    row += 1
+    for column, header in enumerate(["cluster", "rows"]):
+        ws.cells.get(row, column).put_value(header)
+
+    row += 1
+    for cluster, size in (result.get("cluster_sizes") or {}).items():
+        ws.cells.get(row, 0).put_value(str(cluster))
+        ws.cells.get(row, 1).put_value(int(size))
+        row += 1
+
+    row += 1
+    for column, header in enumerate(["cluster"] + features):
+        ws.cells.get(row, column).put_value(header)
+
+    row += 1
+    for cluster, values in (result.get("centroids") or {}).items():
+        ws.cells.get(row, 0).put_value(str(cluster))
+        for offset, feature in enumerate(features, start=1):
+            ws.cells.get(row, offset).put_value(
+                _cell_value(values.get(feature, ""))
+            )
+        row += 1
+
+    logger.info("Row Clusters sheet written")
+
+
 def _worksheet_to_dataframe(ws) -> pd.DataFrame:
     """Convert an Aspose worksheet to a pandas DataFrame.
 
@@ -199,25 +338,49 @@ def _selected_columns(
     return selected
 
 
+def _tool_options(plan: Dict[str, Any], tool_name: str) -> Dict[str, Any]:
+    """Return per-tool options stored at the top level of the plan.
+
+    Plans may carry tool-specific settings, for example
+    ``{"groupby": {"by": "Region", "agg": "sum"}}`` or
+    ``{"row_clustering": {"k": 3}}``.
+
+    Args:
+        plan: The execution plan.
+        tool_name: Name of the tool.
+
+    Returns:
+        The options dict, or an empty dict when none are present.
+    """
+    if not isinstance(plan, dict):
+        return {}
+    options = plan.get(tool_name)
+    return options if isinstance(options, dict) else {}
+
+
 def _selected_xy(
     plan: Dict[str, Any],
     tool_name: str,
     numeric_columns: List[str],
-) -> tuple[Any, Any] | None:
+    date_columns: List[str] | None = None,
+) -> tuple[Any, Any, bool] | None:
     """Return a validated (x, y) column pair for a regression tool.
 
     The plan may pair two columns via ``xy``, e.g.
-    ``{"regression": {"x": "Year", "y": "Sales"}}``. Both columns must
-    exist and be numeric; otherwise None is returned and the caller
-    falls back to fitting every numeric column against its row index.
+    ``{"regression": {"x": "Date", "y": "Sales"}}``. ``y`` must be
+    numeric; ``x`` may be numeric or a date-like column. Invalid
+    selections return None so the caller can fall back to fitting every
+    numeric column against its row index.
 
     Args:
         plan: The execution plan.
         tool_name: Name of the tool about to run.
         numeric_columns: All numeric column names in the sheet.
+        date_columns: Column names that look like dates.
 
     Returns:
-        Tuple of (x_column, y_column), or None when no valid pair exists.
+        Tuple of (x_column, y_column, x_is_date), or None when no valid
+        pair exists.
     """
     if not isinstance(plan, dict):
         return None
@@ -238,21 +401,36 @@ def _selected_xy(
         )
         return None
 
-    lookup: Dict[str, Any] = {}
+    numeric_lookup: Dict[str, Any] = {}
     for column in numeric_columns:
-        lookup.setdefault(str(column), column)
+        numeric_lookup.setdefault(str(column), column)
 
-    x_column = lookup.get(str(x_raw))
-    y_column = lookup.get(str(y_raw))
+    date_lookup: Dict[str, Any] = {}
+    for column in date_columns or []:
+        date_lookup.setdefault(str(column), column)
 
-    if x_column is None or y_column is None:
+    y_column = numeric_lookup.get(str(y_raw))
+    if y_column is None:
         logger.warning(
-            f"Ignoring xy selection for '{tool_name}': x={x_raw!r}, "
-            f"y={y_raw!r} must both be numeric columns"
+            f"Ignoring xy selection for '{tool_name}': y={y_raw!r} must be "
+            f"a numeric column"
         )
         return None
 
-    if str(x_column) == str(y_column):
+    x_column = numeric_lookup.get(str(x_raw))
+    x_is_date = False
+    if x_column is None:
+        x_column = date_lookup.get(str(x_raw))
+        x_is_date = x_column is not None
+
+    if x_column is None:
+        logger.warning(
+            f"Ignoring xy selection for '{tool_name}': x={x_raw!r} must be "
+            f"a numeric or date-like column"
+        )
+        return None
+
+    if not x_is_date and str(x_column) == str(y_column):
         logger.warning(
             f"Ignoring xy selection for '{tool_name}': x and y are the "
             f"same column ('{x_column}')"
@@ -260,7 +438,7 @@ def _selected_xy(
         return None
 
     logger.info(f"Tool '{tool_name}' paired {y_column} against {x_column}")
-    return x_column, y_column
+    return x_column, y_column, x_is_date
 
 
 def _default_output_path(file_path: str) -> str:
@@ -320,6 +498,10 @@ class ExecutionPipeline:
         ]
 
         numeric_columns: List[str] = numeric_df.columns.tolist()
+
+        date_columns = find_date_columns(df)
+        if date_columns:
+            logger.info(f"Date-like columns: {date_columns}")
 
         results: Dict[str, Any] = {}
 
@@ -399,21 +581,46 @@ class ExecutionPipeline:
 
                     if tool_name in ("regression", "poly_regression"):
                         pair = _selected_xy(
-                            plan, tool_name, numeric_columns
+                            plan, tool_name, numeric_columns, date_columns
                         )
                         if pair is not None:
-                            x_col, y_col = pair
-                            paired = numeric_df[[x_col, y_col]].dropna()
-                            if len(paired) >= 3:
+                            x_col, y_col, x_is_date = pair
+                            if x_is_date:
+                                parsed_x = parse_datetime_column(
+                                    df.loc[:, x_col]
+                                )
+                                paired = pd.DataFrame({
+                                    "x": parsed_x,
+                                    "y": numeric_df[y_col],
+                                }).dropna()
+                                if len(paired) >= 3:
+                                    offsets = (
+                                        paired["x"] - paired["x"].min()
+                                    )
+                                    x_values = (
+                                        offsets.dt.days.astype(float).tolist()
+                                    )
+                                    y_values = (
+                                        paired["y"].astype(float).tolist()
+                                    )
+                                else:
+                                    x_values = []
+                                    y_values = []
+                            else:
+                                paired = numeric_df[[x_col, y_col]].dropna()
+                                x_values = (
+                                    paired[x_col].astype(float).tolist()
+                                )
+                                y_values = (
+                                    paired[y_col].astype(float).tolist()
+                                )
+
+                            if len(x_values) >= 3 and len(y_values) >= 3:
                                 result = tool_func(
-                                    paired[y_col]
-                                    .astype(float)
-                                    .tolist(),
-                                    x_values=paired[x_col]
-                                    .astype(float)
-                                    .tolist(),
+                                    y_values, x_values=x_values
                                 )
                                 result["x_column"] = x_col
+                                result["x_is_date"] = bool(x_is_date)
                                 tool_results[y_col] = result
                                 results[tool_name] = tool_results
                                 continue
@@ -499,6 +706,26 @@ class ExecutionPipeline:
                     # text columns), not just the numeric projection.
                     if tool_name == "data_profile":
                         results[tool_name] = tool_func(df)
+                    elif tool_name == "groupby":
+                        options = _tool_options(plan, tool_name)
+                        results[tool_name] = tool_func(
+                            df,
+                            by=options.get("by"),
+                            metrics=options.get("metrics"),
+                            agg=options.get("agg", "mean"),
+                        )
+                    elif tool_name == "row_clustering":
+                        options = _tool_options(plan, tool_name)
+                        features = _selected_columns(
+                            plan, tool_name, numeric_columns
+                        )
+                        result = tool_func(
+                            df,
+                            features=features,
+                            k=options.get("k"),
+                        )
+                        results[tool_name] = result
+                        _write_row_cluster_labels(ws, result)
                     else:
                         # Correlation and PCA can be restricted to the
                         # columns named in the plan.
@@ -574,7 +801,7 @@ class ExecutionPipeline:
         if isinstance(poly_results, dict) and poly_results:
             try:
                 ChartRenderer.add_poly_fit_chart(
-                    ws, poly_results, numeric_df
+                    ws, poly_results, df
                 )
             except Exception as e:
                 logger.error(f"Failed to add poly fit chart: {e}")
@@ -636,6 +863,23 @@ class ExecutionPipeline:
                 _write_data_quality_sheet(wb, profile_results)
             except Exception as e:
                 logger.error(f"Failed to write data quality sheet: {e}")
+
+        groupby_results = results.get("groupby")
+        if isinstance(groupby_results, dict) and "groups" in groupby_results:
+            try:
+                _write_groupby_sheet(wb, groupby_results)
+            except Exception as e:
+                logger.error(f"Failed to write group-by sheet: {e}")
+
+        row_cluster_results = results.get("row_clustering")
+        if (
+            isinstance(row_cluster_results, dict)
+            and "labels" in row_cluster_results
+        ):
+            try:
+                _write_row_cluster_sheet(wb, row_cluster_results)
+            except Exception as e:
+                logger.error(f"Failed to write row cluster sheet: {e}")
 
         # =====================================
         # 9. Save workbook to output path

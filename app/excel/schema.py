@@ -4,6 +4,7 @@ import math
 
 import pandas as pd
 
+from app.excel.dates import find_date_columns, looks_like_datetime
 from app.logger import logger
 
 
@@ -77,6 +78,21 @@ def _looks_like_text_identifier(series, non_null) -> bool:
         return False
 
 
+def _looks_categorical(non_null, unique: int) -> bool:
+    """Return True when a text column has a small set of repeated values.
+
+    Args:
+        non_null: The column without missing values.
+        unique: Number of distinct values.
+
+    Returns:
+        True when the column looks like a category rather than free text.
+    """
+    if not len(non_null) or unique < 2 or unique > 20:
+        return False
+    return unique / len(non_null) <= 0.5
+
+
 def build_schema_summary(
     df: pd.DataFrame,
     file_name: str | None = None,
@@ -109,6 +125,10 @@ def build_schema_summary(
         lines.append(f"Numeric columns: {', '.join(map(str, numeric_columns))}")
     if text_columns:
         lines.append(f"Other columns: {', '.join(map(str, text_columns))}")
+
+    date_columns = find_date_columns(df)
+    if date_columns:
+        lines.append(f"Date-like columns: {', '.join(map(str, date_columns))}")
 
     lines.append("Columns:")
     columns = list(df.columns)
@@ -152,10 +172,20 @@ def build_schema_summary(
                 ]
                 if samples:
                     parts.append(f"sample=[{', '.join(samples)}]")
-                if not is_identifier and _looks_like_text_identifier(
+
+                try:
+                    is_date = looks_like_datetime(series)
+                except Exception:
+                    is_date = False
+
+                if is_date:
+                    parts.append("(date-like)")
+                elif not is_identifier and _looks_like_text_identifier(
                     series, non_null
                 ):
                     is_identifier = True
+                elif _looks_categorical(non_null, unique):
+                    parts.append("(categorical)")
         except Exception as e:
             logger.warning(f"Could not describe column '{column}': {e}")
 

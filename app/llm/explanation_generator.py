@@ -174,6 +174,39 @@ class NarrativeGenerator:
                     f"({len(val)} points)."
                 )
 
+        groupby = results.get("groupby", {})
+        if isinstance(groupby, dict) and groupby.get("groups"):
+            group_columns = ", ".join(groupby.get("group_by", []))
+            metrics = groupby.get("metrics") or []
+            top = groupby["groups"][0]
+            if metrics and top.get(metrics[0]) is not None:
+                texts.append(
+                    f"Grouped by {group_columns} with "
+                    f"{groupby.get('agg', 'mean')} {metrics[0]}: top group "
+                    f"'{top.get('group')}' = {float(top[metrics[0]]):.2f}."
+                )
+            else:
+                texts.append(
+                    f"Grouped by {group_columns} into "
+                    f"{len(groupby['groups'])} group(s)."
+                )
+
+        row_clustering = results.get("row_clustering", {})
+        if isinstance(row_clustering, dict) and row_clustering.get("labels"):
+            silhouette = row_clustering.get("silhouette")
+            detail = (
+                f", silhouette={float(silhouette):.2f}"
+                if isinstance(silhouette, (int, float))
+                else ""
+            )
+            texts.append(
+                f"Row clustering grouped "
+                f"{row_clustering.get('rows_used', 0)} rows into "
+                f"{row_clustering.get('k', 0)} cluster(s) across "
+                f"{len(row_clustering.get('features', []))} feature(s)"
+                f"{detail}."
+            )
+
         forecast = results.get("forecast", {})
         for col, val in forecast.items():
             if isinstance(val, list) and val:

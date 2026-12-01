@@ -24,6 +24,9 @@ It behaves like a lightweight **data analyst agent** for structured Excel files.
 - PCA dimensionality reduction
 - Forecasting (basic statistical models)
 - Clustering (KMeans)
+- Row clustering across multiple features (customer/product segmentation)
+- Group-by / pivot aggregation by one or more category columns
+- Date-aware analysis (date columns detected, used as regression x-axis)
 - Distribution analysis (normality testing)
 - Data quality profiling (missing values, duplicate rows, mixed types,
   constant columns, outliers)

@@ -11,6 +11,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from scipy.stats import gaussian_kde
 
 
@@ -81,7 +82,7 @@ class ChartRenderer:
 
     @staticmethod
     def add_poly_fit_chart(
-        ws, poly_results: dict, numeric_df,
+        ws, poly_results: dict, df,
         min_r_squared: float = 0.5
     ) -> None:
         """Render scatter + polynomial fit curve for each column and
@@ -95,8 +96,9 @@ class ChartRenderer:
             ws: The target worksheet.
             poly_results: ``results["poly_regression"]`` mapping
                 ``{column: {coefficients, r_squared, degree, ...}}``.
-            numeric_df: DataFrame holding the original numeric columns
-                used to draw the scatter points.
+            df: DataFrame holding the source columns. Numeric or
+                date-like x columns are both supported; when a result has
+                no ``x_column`` the row index is used.
             min_r_squared: Minimum R-squared required to draw the chart
                 (default 0.5).
 
@@ -124,7 +126,7 @@ class ChartRenderer:
 
                 if not isinstance(val, dict) or "coefficients" not in val:
                     continue
-                if col not in numeric_df.columns:
+                if col not in df.columns:
                     continue
 
                 if not val.get("is_better_than_linear"):
@@ -145,16 +147,43 @@ class ChartRenderer:
                     continue
 
                 x_column = val.get("x_column")
-                if x_column and x_column in numeric_df.columns:
-                    paired = numeric_df[[x_column, col]].dropna()
+                x_is_date = bool(val.get("x_is_date"))
+                date_origin = None
+
+                if x_column and x_column in df.columns and x_is_date:
+                    parsed = pd.to_datetime(df[x_column], errors="coerce")
+                    paired = pd.DataFrame({
+                        "x": parsed,
+                        "y": pd.to_numeric(df[col], errors="coerce"),
+                    }).dropna()
                     if len(paired) < 3:
                         continue
-                    x = paired[x_column].astype(float).to_numpy()
-                    values = paired[col].astype(float).tolist()
+                    date_origin = paired["x"].min()
+                    x = (
+                        (paired["x"] - date_origin)
+                        .dt.days.astype(float)
+                        .to_numpy()
+                    )
+                    values = paired["y"].astype(float).tolist()
+                    plot_x = paired["x"].to_numpy()
+                    x_label = str(x_column)
+                elif x_column and x_column in df.columns:
+                    paired = df[[x_column, col]].dropna()
+                    if len(paired) < 3:
+                        continue
+                    x = pd.to_numeric(
+                        paired[x_column], errors="coerce"
+                    ).to_numpy(dtype=float)
+                    values = (
+                        pd.to_numeric(paired[col], errors="coerce")
+                        .to_numpy(dtype=float)
+                        .tolist()
+                    )
+                    plot_x = x
                     x_label = str(x_column)
                 else:
                     values = (
-                        numeric_df[col]
+                        df[col]
                         .dropna()
                         .astype(float)
                         .tolist()
@@ -162,6 +191,7 @@ class ChartRenderer:
                     if len(values) < 3:
                         continue
                     x = np.arange(len(values), dtype=float)
+                    plot_x = x
                     x_label = "Index"
 
                 coeffs = np.array(val["coefficients"], dtype=float)
@@ -169,10 +199,17 @@ class ChartRenderer:
                 x_smooth = np.linspace(x.min(), x.max(), 300)
                 y_smooth = np.polyval(coeffs, x_smooth)
 
+                if date_origin is not None:
+                    plot_smooth = date_origin + pd.to_timedelta(
+                        x_smooth, unit="D"
+                    )
+                else:
+                    plot_smooth = x_smooth
+
                 fig, ax = plt.subplots(figsize=(6, 3.5), dpi=100)
-                ax.scatter(x, values, s=15, color="#1f77b4",
+                ax.scatter(plot_x, values, s=15, color="#1f77b4",
                            label="Original data", zorder=2)
-                ax.plot(x_smooth, y_smooth, color="red", linewidth=2,
+                ax.plot(plot_smooth, y_smooth, color="red", linewidth=2,
                         label=f"Degree-{val.get('degree', '?')} fit "
                               f"(R2={r_squared:.3f})",
                         zorder=3)
