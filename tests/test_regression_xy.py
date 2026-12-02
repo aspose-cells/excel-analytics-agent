@@ -121,3 +121,58 @@ def test_poly_regression_stores_x_column_for_charts(tmp_path):
 
     assert set(poly) == {"Sales"}
     assert poly["Sales"]["x_column"] == "Year"
+
+
+def _build_date_workbook(tmp_path, curve: bool = False):
+    wb = cells.Workbook()
+    ws = wb.worksheets[0]
+    ws.cells.get(0, 0).put_value("Date")
+    ws.cells.get(0, 1).put_value("Sales")
+
+    for index in range(10):
+        ws.cells.get(index + 1, 0).put_value(f"2024-01-{index + 1:02d}")
+        value = float((index - 4) ** 2) if curve else float(10 + 2 * index)
+        ws.cells.get(index + 1, 1).put_value(value)
+
+    path = str(tmp_path / "date_xy_input.xlsx")
+    wb.save(path)
+    return path
+
+
+def test_pipeline_accepts_date_x_column(tmp_path):
+    input_path = _build_date_workbook(tmp_path)
+    output_path = tmp_path / "date_xy_output.xlsx"
+
+    result = ExecutionPipeline().execute(
+        input_path,
+        {
+            "tools": ["regression"],
+            "xy": {"regression": {"x": "Date", "y": "Sales"}},
+        },
+        output_path=str(output_path),
+    )
+
+    regression = result["analysis_results"]["regression"]["Sales"]
+
+    assert regression["x_column"] == "Date"
+    assert regression["x_is_date"] is True
+    assert regression["slope"] == pytest.approx(2.0)
+
+
+def test_poly_chart_renders_with_date_x(tmp_path):
+    input_path = _build_date_workbook(tmp_path, curve=True)
+    output_path = tmp_path / "date_poly_output.xlsx"
+
+    ExecutionPipeline().execute(
+        input_path,
+        {
+            "tools": ["poly_regression"],
+            "xy": {"poly_regression": {"x": "Date", "y": "Sales"}},
+        },
+        output_path=str(output_path),
+    )
+
+    workbook = cells.Workbook(str(output_path))
+    pictures = list(workbook.worksheets[0].pictures)
+
+    assert len(pictures) >= 1

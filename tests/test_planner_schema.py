@@ -80,3 +80,12 @@ def test_plan_without_schema_sends_request_only(monkeypatch):
 def test_prompt_requests_column_selection():
     assert '"columns"' in TOOL_SELECTION_PROMPT
     assert "untrusted" in TOOL_SELECTION_PROMPT.lower()
+
+
+def test_prompt_documents_new_table_tools():
+    for name in ("groupby", "row_clustering"):
+        assert name in TOOL_SELECTION_PROMPT
+
+    assert '"xy"' in TOOL_SELECTION_PROMPT
+    assert '"groupby"' in TOOL_SELECTION_PROMPT
+    assert '"row_clustering"' in TOOL_SELECTION_PROMPT

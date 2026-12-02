@@ -79,9 +79,10 @@ def test_seasonality_returns_three_components():
 
     result = TOOL_REGISTRY["seasonality"]["func"](values)
 
-    assert set(result) == {"trend", "seasonal", "residual"}
-    for component in result.values():
-        assert len(component) == len(values)
+    assert set(result) == {"trend", "seasonal", "residual", "period"}
+    assert result["period"] >= 2
+    for name in ("trend", "seasonal", "residual"):
+        assert len(result[name]) == len(values)
 
 
 def test_smoothing_returns_moving_average():

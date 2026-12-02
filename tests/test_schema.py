@@ -106,3 +106,17 @@ def test_schema_summary_survives_duplicate_column_names():
     assert "Rows: 2 | Columns: 2" in summary
     assert summary.count("Amount") >= 2
     assert "(duplicate name)" in summary
+
+
+def test_schema_summary_marks_dates_and_categories():
+    df = pd.DataFrame({
+        "Date": ["2024-01-01", "2024-02-01", "2024-03-01", "2024-04-01"],
+        "Region": ["north", "south", "north", "south"],
+        "Sales": [1.0, 2.0, 3.0, 4.0],
+    })
+
+    summary = build_schema_summary(df)
+
+    assert "Date-like columns: Date" in summary
+    assert "(date-like)" in summary
+    assert "(categorical)" in summary

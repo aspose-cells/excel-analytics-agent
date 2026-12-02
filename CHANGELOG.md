@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-11-30
+
+### Added
+
+- Date-aware analysis: date-like columns are detected (sampled, 80%
+  parse threshold), reported by the schema summary as `Date-like columns`
+  and marked `(date-like)` in per-column details
+- `xy` now accepts a date-like x column for regression and polynomial
+  regression; values are fit as days since the earliest date and the
+  scatter chart renders the real date axis
+- `groupby` tool: aggregate numeric metrics by one or more category
+  columns (composite keys produce pivot-style groups) with
+  `mean`/`sum`/`count`/`min`/`max`/`median`/`std`; auto-detects a category
+  column when the plan omits `by`; writes a `Group By` worksheet
+- `row_clustering` tool: KMeans over several numeric features, with an
+  automatic silhouette-based choice of k when the plan omits it; writes a
+  `Row_Cluster` column and a `Row Clusters` worksheet
+- Seasonality infers its period from detrended autocorrelation instead of
+  a fixed period of 4, exposes `period` in the result and falls back
+  safely when the inferred period is too long for the series
+- Schema marks low-cardinality text columns as `(categorical)`
+- `main.py` scenarios for region/product aggregation and customer
+  segmentation, plus a `customer_profile.xlsx` demo sample
+
+### Changed
+
+- Planner prompt documents 21 tools and the new `groupby` /
+  `row_clustering` plan fields, plus date x handling for `xy`
+- Narrative summaries cover group-by and row-clustering results
+
+### Fixed
+
+- Polynomial-fit charts render correctly when x is a date-like column
 ## [0.13.0] - 2026-11-24
 
 ### Added

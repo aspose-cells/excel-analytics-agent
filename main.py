@@ -31,6 +31,16 @@ SCENARIOS = [
         "user_prompt": "Profile the data quality of sales.xlsx: missing values, duplicate rows, mixed types, constant columns and outliers",
         "output_file": "./output/sales_data_profile.xlsx",
     },
+    {
+        "input_file": "./samples/customer_profile.xlsx",
+        "user_prompt": "Summarize average spending and average visits by region and product",
+        "output_file": "./output/customer_groupby.xlsx",
+    },
+    {
+        "input_file": "./samples/customer_profile.xlsx",
+        "user_prompt": "Segment customers into groups based on age, income, spending and visits",
+        "output_file": "./output/customer_row_clustering.xlsx",
+    },
 ]
 
 
@@ -96,6 +106,28 @@ def run_scenario(agent: ExcelAgent, scenario: dict) -> None:
         for col, val in analysis_results["smoothing"].items():
             if isinstance(val, list) and val:
                 print(f"{col}: smoothed_points={len(val)}")
+
+    if "groupby" in analysis_results:
+        groupby = analysis_results["groupby"]
+        if isinstance(groupby, dict) and groupby.get("groups"):
+            print(f"group_by={groupby.get('group_by')}, "
+                  f"agg={groupby.get('agg')}, "
+                  f"groups={len(groupby.get('groups', []))}")
+            for group in groupby["groups"][:3]:
+                print(f"  {group.get('group')}: {group.get('count')} rows")
+
+    if "row_clustering" in analysis_results:
+        clustering = analysis_results["row_clustering"]
+        if isinstance(clustering, dict) and "labels" in clustering:
+            silhouette = clustering.get("silhouette")
+            detail = (
+                f", silhouette={silhouette:.3f}"
+                if isinstance(silhouette, (int, float))
+                else ""
+            )
+            print(f"clusters={clustering.get('k')}, "
+                  f"rows={clustering.get('rows_used')}, "
+                  f"features={clustering.get('features')}{detail}")
 
     print(f"Report: {output_file}")
     print(f"Output Excel: {output_file.rsplit('.', 1)[0]}.xlsx")
